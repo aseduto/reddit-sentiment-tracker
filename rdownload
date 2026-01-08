@@ -1,0 +1,45 @@
+#!/bin/bash
+
+# --- Configuration ---
+CLIENT_ID="$REDDIT_CLIENT_ID"
+CLIENT_SECRET="$REDDIT_CLIENT_SECRET"
+USERNAME="$REDDIT_USERNAME"
+PASSWORD="$REDDIT_PASSWORD"
+SUBREDDIT="investing"
+USER_AGENT="script:web:financial-sentiment-tracker:v1.0 (by /u/zeninvest99)"
+
+# --- 1. Get Access Token ---
+TOKEN=$(curl -s -X POST https://www.reddit.com/api/v1/access_token \
+    -A "$USER_AGENT" \
+    -u "$CLIENT_ID:$CLIENT_SECRET" \
+    -d grant_type=password \
+    -d username="$USERNAME" \
+    -d password="$PASSWORD" | jq -r '.access_token')
+
+if [ "$TOKEN" == "null" ]; then echo "Auth Failed"; exit 1; fi
+
+# --- 2. Define Time Range (Last 2 Hours) ---
+# Current time minus 7200 seconds
+START_TIME=$(($(date +%s) - 7200))
+
+echo "Fetching posts from r/$SUBREDDIT published after $(date -d @$START_TIME)..."
+
+# --- 3. Fetch Posts ---
+# Fetching 'new' posts. Reddit API returns 25-100 per request.
+POSTS_JSON=$(curl -s -A "$USER_AGENT" \
+    -H "Authorization: bearer $TOKEN" \
+    "https://oauth.reddit.com/r/$SUBREDDIT/new?limit=100")
+
+# Extract IDs of posts newer than START_TIME
+POST_IDS=$(echo "$POSTS_JSON" | jq -r ".data.children[] | select(.data.created_utc > $START_TIME) | .data.id")
+
+# --- 4. Download Each Post & Comments ---
+for ID in $POST_IDS; do
+    echo "Downloading post and comments for ID: $ID"
+    # Save each post as a separate JSON file
+    curl -s -A "$USER_AGENT" \
+    -H "Authorization: bearer $TOKEN" \
+    "https://oauth.reddit.com/r/$SUBREDDIT/comments/$ID" > "post_$ID.json"
+done
+
+echo "Done! Files saved in current directory."
